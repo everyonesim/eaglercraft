@@ -1018,13 +1018,21 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
     var lastSync = 0;
     function syncCanvas() {
       try {
-        /* Never touch the canvas while the pointer is locked: in-game the cursor is
-         * captured so there is nothing to align, and resizing the backing store on
-         * every mouse move makes the whole frame flicker on scaled/hi-DPI displays
-         * (Chromebooks especially). Menus still get the alignment. */
+        /* Alignment only matters for menu clicks, so never resize during play:
+         * not while the pointer is locked, and not when the engine has hidden the
+         * OS cursor (in-game on devices where pointer lock fails, e.g. Chromebooks).
+         * Resizing the backing store during movement is what caused the flicker. */
         if (document.pointerLockElement) return;
+        try {
+          var cc = document.querySelector("canvas");
+          if (cc) {
+            var cur = (cc.style && cc.style.cursor) || "";
+            if (!cur) { try { cur = getComputedStyle(cc).cursor || ""; } catch (e) { cur = ""; } }
+            if (cur === "none") return;
+          }
+        } catch (e) {}
         var t = Date.now();
-        if (t - lastSync < 25) return;
+        if (t - lastSync < 150) return;
         lastSync = t;
         var c = document.querySelector("canvas");
         if (!c) return;
@@ -1037,7 +1045,7 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
         }
       } catch (e) {}
     }
-    ["mousedown", "mousemove", "mouseup", "pointerdown", "pointerup"].forEach(function (t) {
+    ["mousedown", "mouseup", "pointerdown", "pointerup"].forEach(function (t) {
       window.addEventListener(t, syncCanvas, true);
     });
     var lastNudge = 0;
