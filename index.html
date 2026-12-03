@@ -1018,6 +1018,11 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
     var lastSync = 0;
     function syncCanvas() {
       try {
+        /* Never touch the canvas while the pointer is locked: in-game the cursor is
+         * captured so there is nothing to align, and resizing the backing store on
+         * every mouse move makes the whole frame flicker on scaled/hi-DPI displays
+         * (Chromebooks especially). Menus still get the alignment. */
+        if (document.pointerLockElement) return;
         var t = Date.now();
         if (t - lastSync < 25) return;
         lastSync = t;
