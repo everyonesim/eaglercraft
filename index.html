@@ -979,7 +979,8 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
 	
 <script type="text/javascript">
 /*
- * everybodysim patches: mouse-wheel hotbar + cursor alignment.
+ * everybodysim patch: mouse-wheel hotbar selection only.
+ * Nothing in this page touches the canvas, its size, or rendering.
  */
 (function () {
   "use strict";
@@ -1009,74 +1010,6 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
       } catch (err) {}
     }, { passive: false, capture: true });
 
-    /* ---------- Cursor alignment ----------
-     * The engine maps the OS cursor to menu positions using the canvas size it sees
-     * at the moment of the event. When that drifts from the real on-screen size
-     * (big screens, page zoom, display scaling, monitor moves) clicks land off
-     * target. Snap the canvas to a 1:1 size right before every mouse event, and
-     * nudge the engine's own resize handler when the display changes. */
-    var lastSync = 0;
-    function syncCanvas() {
-      try {
-        /* Alignment only matters for menu clicks, so never resize during play:
-         * not while the pointer is locked, and not when the engine has hidden the
-         * OS cursor (in-game on devices where pointer lock fails, e.g. Chromebooks).
-         * Resizing the backing store during movement is what caused the flicker. */
-        if (document.pointerLockElement) return;
-        try {
-          var cc = document.querySelector("canvas");
-          if (cc) {
-            var cur = (cc.style && cc.style.cursor) || "";
-            if (!cur) { try { cur = getComputedStyle(cc).cursor || ""; } catch (e) { cur = ""; } }
-            if (cur === "none") return;
-          }
-        } catch (e) {}
-        var t = Date.now();
-        if (t - lastSync < 150) return;
-        lastSync = t;
-        var c = document.querySelector("canvas");
-        if (!c) return;
-        var r = c.getBoundingClientRect();
-        if (!r.width || !r.height) return;
-        var w = Math.round(r.width), h = Math.round(r.height);
-        if (Math.abs(c.width - w) > 1 || Math.abs(c.height - h) > 1) {
-          c.width = w;
-          c.height = h;
-        }
-      } catch (e) {}
-    }
-    ["mousedown", "mouseup", "pointerdown", "pointerup"].forEach(function (t) {
-      window.addEventListener(t, syncCanvas, true);
-    });
-    var lastNudge = 0;
-    function nudge(reason) {
-      var t = Date.now();
-      if (t - lastNudge < 1000) return;
-      lastNudge = t;
-      try { window.dispatchEvent(new Event("resize")); } catch (e) {}
-      try { document.dispatchEvent(new Event("resize")); } catch (e) {}
-      try {
-        var c = document.querySelector("canvas");
-        if (c) { c.dispatchEvent(new Event("resize")); if (c.parentElement) c.parentElement.dispatchEvent(new Event("resize")); }
-      } catch (e) {}
-      syncCanvas();
-    }
-    window.addEventListener("resize", function () { setTimeout(function () { nudge("window"); }, 100); }, true);
-    function afterTransition() {
-      setTimeout(function () { nudge("fs"); }, 250);
-      setTimeout(function () { nudge("fs+1s"); }, 1200);
-      setTimeout(function () { nudge("fs+3s"); }, 3200);
-    }
-    document.addEventListener("fullscreenchange", afterTransition, true);
-    document.addEventListener("webkitfullscreenchange", afterTransition, true);
-    document.addEventListener("pointerlockchange", function () {
-      if (document.pointerLockElement) setTimeout(function () { nudge("lock"); }, 400);
-    });
-    var tries = 0;
-    var iv = setInterval(function () {
-      if (document.querySelector("canvas")) nudge("boot");
-      if (++tries >= 8) clearInterval(iv);
-    }, 1500);
   } catch (outer) { try { console.warn("[ebs-patch] disabled: " + outer); } catch (e) {} }
 })();
 </script>
