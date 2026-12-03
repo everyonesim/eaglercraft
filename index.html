@@ -979,341 +979,12 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
 	
 <script type="text/javascript">
 /*
- * everybodysim patches: pointer-lock re-lock enforcement v2 + mouse-wheel hotbar.
+ * everybodysim patches: mouse-wheel hotbar + cursor alignment.
  */
 (function () {
   "use strict";
   try {
-    /* Pointer lock v3: lock on ANY input while in a world unless a menu is detected open.
-     * Menu detection: the game hides the OS cursor while playing (html5 cursor support),
-     * so a visible cursor on the canvas/wrapper/body means a menu is up. If the cursor
-     * signal is unavailable we fall back to "the game just exited lock" timing. */
-    window.__ebsLockTrace = window.__ebsLockTrace || [];
-    function trace(s) { try { window.__ebsLockTrace.push(Math.round(performance.now()) + "ms " + s); if (window.__ebsLockTrace.length > 40) window.__ebsLockTrace.shift(); } catch (e) {} }
-
-    var pendingLock = false, lockTries = 0, lockTarget = null, gestureBound = false;
-    var everLocked = false, lastGameExit = 0, scheduled = null;
-
-    var origRequest = Element.prototype.requestPointerLock;
-    Element.prototype.requestPointerLock = function () {
-      try { lockTarget = this; pendingLock = true; lockTries = 0; trace("game request"); } catch (e) {}
-      return origRequest.apply(this, arguments);
-    };
-    var origExit = Document.prototype.exitPointerLock;
-    Document.prototype.exitPointerLock = function () {
-      try {
-        pendingLock = false;
-        lastGameExit = Date.now();
-        if (scheduled) { clearTimeout(scheduled); scheduled = null; }
-        trace("exit called");
-      } catch (e) {}
-      return origExit.apply(this, arguments);
-    };
-    document.addEventListener("pointerlockchange", function () {
-      if (document.pointerLockElement) {
-        everLocked = true; pendingLock = false; lockTries = 0; trace("LOCKED");
-      } else { trace("unlocked"); }
-    });
-    document.addEventListener("pointerlockerror", function () {
-      try {
-        if (!pendingLock) return;
-        lockTries++;
-        trace("error #" + lockTries);
-        if (lockTries <= 3) {
-          setTimeout(function () {
-            try { if (pendingLock && !document.pointerLockElement && lockTarget) lockTarget.requestPointerLock(); } catch (e) {}
-          }, 900 * lockTries);
-        } else { bindGestureRetry(); }
-      } catch (e) {}
-    });
-    function bindGestureRetry() {
-      if (gestureBound) return;
-      gestureBound = true;
-      function go() {
-        gestureBound = false;
-        window.removeEventListener("mousedown", go, true);
-        window.removeEventListener("keydown", go, true);
-        if (pendingLock && !document.pointerLockElement) tryLock(true);
-      }
-      window.addEventListener("mousedown", go, true);
-      window.addEventListener("keydown", go, true);
-    }
-    function cursorVisible() {
-      try {
-        var els = [document.querySelector("canvas"), document.querySelector("._eaglercraftX_wrapper_element"), document.body];
-        for (var i = 0; i < els.length; i++) {
-          if (!els[i]) continue;
-          var cur = (els[i].style && els[i].style.cursor) || "";
-          if (!cur) { try { cur = getComputedStyle(els[i]).cursor || ""; } catch (e) { cur = ""; } }
-          if (cur && cur !== "none" && cur !== "auto") return true;
-        }
-        var ca = document.querySelector("canvas");
-        if (ca) {
-          var s2 = (ca.style && ca.style.cursor) || document.body.style.cursor || "";
-          if (s2 === "none") return false;
-        }
-      } catch (e) {}
-      return null;   // unknown
-    }
-    function tryLock(force) {
-      try {
-        if (document.pointerLockElement || !everLocked) return;
-        var cv = cursorVisible();
-        if (cv === true) return;                                  // definitely a menu
-        if (!force && cv !== false) return;                       // unsure => don't grab
-        if (!force && Date.now() - lastGameExit < 400) return;    // game just opened a menu
-        var t = lockTarget;
-        if (!t) t = document.querySelector("canvas");
-        if (!t) return;
-        pendingLock = true; lockTries = 0;
-        trace("auto-lock (" + (force ? "forced" : "input") + ")");
-        try { t.requestPointerLock(); } catch (e) {}
-      } catch (e) {}
-    }
-    function scheduleLock(ms, force) {
-      if (scheduled) clearTimeout(scheduled);
-      scheduled = setTimeout(function () { scheduled = null; tryLock(force); }, ms);
-    }
-    /* ANY input re-locks while unlocked in a world. E / ESC are menu-close keys: force. */
-    window.addEventListener("keydown", function (e) {
-      if (e.code === "KeyE" || e.code === "Escape") scheduleLock(130, true);
-      else tryLock(false);
-    }, true);
-    window.addEventListener("mousedown", function () { tryLock(false); }, true);
-    window.addEventListener("wheel", function () { tryLock(false); }, { capture: true, passive: true });
-
-    /* Single-click protection: block only impossible duplicate presses (< 8ms,
-     * faster than any human). Passively observes; never injects input, never
-     * blocks a release. */
-    (function () {
-      var DOWN_GUARD_MS = 8;
-      var lastDown = { m: {}, p: {} };
-      function now() {
-        return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
-      }
-      window.addEventListener("mousedown", function (e) {
-        var b = e.button | 0, t = now();
-        if ((t - (lastDown.m[b] || -1e9)) < DOWN_GUARD_MS) {
-          try { e.stopImmediatePropagation(); e.stopPropagation(); e.preventDefault(); } catch (x) {}
-          trace("dup down b" + b + " blocked");
-          return;
-        }
-        lastDown.m[b] = t;
-      }, true);
-      try {
-        window.addEventListener("pointerdown", function (e) {
-          var b = e.button | 0, t = now();
-          if ((t - (lastDown.p[b] || -1e9)) < DOWN_GUARD_MS) {
-            try { e.stopImmediatePropagation(); e.stopPropagation(); e.preventDefault(); } catch (x) {}
-            return;
-          }
-          lastDown.p[b] = t;
-        }, true);
-      } catch (x) {}
-    })();
-
-    /* Silent memory maintenance: after boot, then every 30s in-game, drop the wasm
-     * payload strings and decompressed copies and keep the boot log small. Runs
-     * continuously so memory is reclaimed during play too. No UI, no reload,
-     * nothing that touches gameplay. */
-    (function () {
-      var JOURNAL_KEY = "eaglercraft26.crashJournal.v2";
-      var lastJournal = 0;
-      function up() {
-        try {
-          var l = window.__log || [];
-          for (var i = Math.max(0, l.length - 400); i < l.length; i++) {
-            var s = String(l[i]);
-            if (s.indexOf("Render thread/INFO") >= 0 || s.indexOf("eaglercraftx is starting") >= 0) return true;
-          }
-        } catch (e) {}
-        return false;
-      }
-      function sweep() {
-        if (!up()) return;
-        try { if (typeof window.__eagReleaseInlineWasm === "function") window.__eagReleaseInlineWasm(); } catch (e) {}
-        try {
-          ["eag-inline-wasm-br", "eag-inline-mesh-wasm-br", "eag-inline-server-wasm-br"].forEach(function (id) {
-            var el = document.getElementById(id);
-            if (el && el.textContent) el.textContent = "";
-          });
-        } catch (e) {}
-        try { var l = window.__log; if (l && l.length > 1200) l.splice(0, l.length - 800); } catch (e) {}
-      }
-      var boot = setInterval(function () {
-        if (up()) { sweep(); clearInterval(boot); setTimeout(sweep, 30000); }
-      }, 5000);
-      /* silent: the crash journal rewrites localStorage every 2s and hitches the
-       * main thread; keep it at one write a minute */
-      try {
-        var origSet = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (k, v) {
-          try {
-            if (k === JOURNAL_KEY) {
-              var t = Date.now();
-              if (t - lastJournal < 60000) return;
-              lastJournal = t;
-            }
-          } catch (e) {}
-          return origSet.apply(this, arguments);
-        };
-      } catch (e) {}
-    })();
-
-    /* Display sync for menu clicking.
-     * The engine caches the canvas/window dimensions it saw when it started and
-     * does not reliably notice later changes: going fullscreen, maximizing, or
-     * moving to a larger monitor. Its menu hit-testing then divides cursor
-     * position by stale dimensions, so clicks land between the cursor and the
-     * screen center -- worst on big resolutions. Instead of touching the canvas
-     * ourselves, nudge the engine's own resize handler whenever the display
-     * actually changes and right after boot so it recomputes its own numbers. */
-    (function () {
-      var last = 0;
-      function fire(t) { try { if (t) t.dispatchEvent(new Event("resize")); } catch (e) {} }
-      function nudge(reason) {
-        var t = Date.now();
-        if (t - last < 1000) return;
-        last = t;
-        /* hit every target the engine could be listening on */
-        fire(window);
-        fire(document);
-        try {
-          var c = document.querySelector("canvas");
-          if (c) { fire(c); fire(c.parentElement); fire(document.documentElement); }
-        } catch (e) {}
-        trace("resize nudge: " + reason);
-      }
-      window.addEventListener("resize", function () { nudge("window"); }, true);
-      function afterTransition(tag) {
-        setTimeout(function () { nudge(tag); }, 250);
-        setTimeout(function () { nudge(tag + " +1s"); }, 1200);
-        setTimeout(function () { nudge(tag + " +3s"); }, 3200);
-      }
-      document.addEventListener("fullscreenchange", function () { afterTransition("fullscreen"); }, true);
-      document.addEventListener("webkitfullscreenchange", function () { afterTransition("fullscreen"); }, true);
-      document.addEventListener("pointerlockchange", function () {
-        if (document.pointerLockElement) setTimeout(function () { nudge("lock"); }, 400);
-      });
-      var tries = 0;
-      var iv = setInterval(function () {
-        if (document.querySelector("canvas")) nudge("boot");
-        if (++tries >= 8) clearInterval(iv);
-      }, 1500);
-    })();
-
-    /* Per-event canvas sync (cursor alignment).
-     * The engine turns cursor position into backing-store pixels using the canvas
-     * width/height it sees AT THE MOMENT of the event. Anywhere those drift from
-     * the real on-screen size (big screens, page zoom, DPI scaling, monitor moves)
-     * clicks land off-target. So right before every mouse event reaches the game,
-     * snap the canvas to a 1:1 size. Then every coordinate space agrees no matter
-     * which path the engine's math takes. */
-    (function () {
-      var lastSync = 0;
-      function sync() {
-        try {
-          var t = Date.now();
-          if (t - lastSync < 25) return;
-          lastSync = t;
-          var c = document.querySelector("canvas");
-          if (!c) return;
-          var r = c.getBoundingClientRect();
-          if (!r.width || !r.height) return;
-          var w = Math.round(r.width), h = Math.round(r.height);
-          if (Math.abs(c.width - w) > 1 || Math.abs(c.height - h) > 1) {
-            c.width = w;
-            c.height = h;
-            trace("click-sync canvas " + w + "x" + h);
-          }
-        } catch (e) {}
-      }
-      ["mousedown", "mousemove", "mouseup", "pointerdown", "pointerup", "wheel"].forEach(function (t) {
-        window.addEventListener(t, sync, true);
-      });
-      window.addEventListener("resize", function () { setTimeout(sync, 60); }, true);
-      setInterval(sync, 2000);
-    })();
-
-    /* Crash auto-recovery: when the engine's crash screen appears the session is
-     * already dead, so recover once instead of leaving a SIGILL screen sitting
-     * there. Guarded by a session flag so it can never loop. Worlds resume from
-     * their autosave. */
-    (function () {
-      var armed = true;
-      try { if (sessionStorage.getItem("ebs_crash_recovered") === "1") armed = false; } catch (e) {}
-      function crashVisible() {
-        try {
-          var el = document.getElementById("eaglercraftX_crash_element");
-          if (el && el.offsetParent !== null && el.textContent && el.textContent.length > 40) return true;
-        } catch (e) {}
-        try {
-          var l = window.__log || [];
-          for (var i = Math.max(0, l.length - 120); i < l.length; i++) {
-            var s = String(l[i]);
-            if (s.indexOf("SIGILL") >= 0 || s.indexOf("SIGSEGV") >= 0 || s.indexOf("OutOfMemoryError") >= 0) return true;
-          }
-        } catch (e) {}
-        return false;
-      }
-      setInterval(function () {
-        if (!armed) return;
-        if (!crashVisible()) return;
-        armed = false;
-        try { sessionStorage.setItem("ebs_crash_recovered", "1"); } catch (e) {}
-        setTimeout(function () { try { window.location.reload(); } catch (e) {} }, 900);
-      }, 2500);
-    })();
-
-    /* Ctrl+W protection: fullscreen + Keyboard Lock hands reserved browser
-     * shortcuts to the game. Outside fullscreen a leave-confirmation stops an
-     * accidental close instead. ?nofs disables the fullscreen arm. */
-    (function () {
-      var disabled = /[?&]nofs\b/.test(window.location.search);
-      window.__ebsKbLocked = false;
-      function inFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
-      function arm() {
-        try {
-          if (disabled) return;
-          var el = document.documentElement;
-          var req = el.requestFullscreen || el.webkitRequestFullscreen;
-          var go = function () {
-            try {
-              if (navigator.keyboard && typeof navigator.keyboard.lock === "function") {
-                navigator.keyboard.lock().then(function () {
-                  window.__ebsKbLocked = true;
-                  trace("keyboard LOCKED");
-                }).catch(function () { trace("keyboard lock denied"); });
-              }
-            } catch (e) {}
-          };
-          if (inFullscreen()) { go(); return; }
-          if (!req) return;
-          try {
-            var p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : req.call(el);
-            if (p && typeof p.then === "function") p.then(go).catch(function () { trace("fullscreen denied"); });
-            else { setTimeout(function () { if (inFullscreen()) go(); }, 120); }
-          } catch (e) {}
-        } catch (e) {}
-      }
-      document.addEventListener("fullscreenchange", function () {
-        if (!inFullscreen()) window.__ebsKbLocked = false;
-      });
-      document.addEventListener("pointerlockchange", function () {
-        if (document.pointerLockElement) { window.__ebsInWorld = true; setTimeout(arm, 40); }
-      });
-      window.addEventListener("beforeunload", function (e) {
-        try {
-          if (document.pointerLockElement || window.__ebsInWorld) {
-            e.preventDefault();
-            e.returnValue = "";
-            return "";
-          }
-        } catch (x) {}
-      });
-    })();
-
-    /* Mouse wheel -> hotbar slot (only while pointer is locked) */
+    /* ---------- Mouse wheel -> hotbar slot (only while pointer is locked) ---------- */
     var slot = 0;
     var DIGITS = ["Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9"];
     window.addEventListener("keydown", function (e) {
@@ -1325,11 +996,11 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
     }
     window.addEventListener("wheel", function (e) {
       try {
-        if (!document.pointerLockElement) return;
+        if (!document.pointerLockElement) return;   // menus keep native wheel
         var dy = e.deltaY;
         if (!dy || typeof dy !== "number") return;
         e.preventDefault();
-        var dir = dy > 0 ? 1 : -1;
+        var dir = dy > 0 ? 1 : -1;                  // wheel down = slot to the right
         slot = (slot + dir + 9) % 9;
         var target = gameCanvasEl();
         var evInit = { code: DIGITS[slot], key: String(slot + 1), bubbles: true, cancelable: true };
@@ -1337,101 +1008,68 @@ var TeaVM=TeaVM||{};TeaVM.wasmGC=TeaVM.wasmGC||(()=>{let n=new Map;let e=null;le
         target.dispatchEvent(new KeyboardEvent("keyup", evInit));
       } catch (err) {}
     }, { passive: false, capture: true });
+
+    /* ---------- Cursor alignment ----------
+     * The engine maps the OS cursor to menu positions using the canvas size it sees
+     * at the moment of the event. When that drifts from the real on-screen size
+     * (big screens, page zoom, display scaling, monitor moves) clicks land off
+     * target. Snap the canvas to a 1:1 size right before every mouse event, and
+     * nudge the engine's own resize handler when the display changes. */
+    var lastSync = 0;
+    function syncCanvas() {
+      try {
+        var t = Date.now();
+        if (t - lastSync < 25) return;
+        lastSync = t;
+        var c = document.querySelector("canvas");
+        if (!c) return;
+        var r = c.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var w = Math.round(r.width), h = Math.round(r.height);
+        if (Math.abs(c.width - w) > 1 || Math.abs(c.height - h) > 1) {
+          c.width = w;
+          c.height = h;
+        }
+      } catch (e) {}
+    }
+    ["mousedown", "mousemove", "mouseup", "pointerdown", "pointerup"].forEach(function (t) {
+      window.addEventListener(t, syncCanvas, true);
+    });
+    var lastNudge = 0;
+    function nudge(reason) {
+      var t = Date.now();
+      if (t - lastNudge < 1000) return;
+      lastNudge = t;
+      try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+      try { document.dispatchEvent(new Event("resize")); } catch (e) {}
+      try {
+        var c = document.querySelector("canvas");
+        if (c) { c.dispatchEvent(new Event("resize")); if (c.parentElement) c.parentElement.dispatchEvent(new Event("resize")); }
+      } catch (e) {}
+      syncCanvas();
+    }
+    window.addEventListener("resize", function () { setTimeout(function () { nudge("window"); }, 100); }, true);
+    function afterTransition() {
+      setTimeout(function () { nudge("fs"); }, 250);
+      setTimeout(function () { nudge("fs+1s"); }, 1200);
+      setTimeout(function () { nudge("fs+3s"); }, 3200);
+    }
+    document.addEventListener("fullscreenchange", afterTransition, true);
+    document.addEventListener("webkitfullscreenchange", afterTransition, true);
+    document.addEventListener("pointerlockchange", function () {
+      if (document.pointerLockElement) setTimeout(function () { nudge("lock"); }, 400);
+    });
+    var tries = 0;
+    var iv = setInterval(function () {
+      if (document.querySelector("canvas")) nudge("boot");
+      if (++tries >= 8) clearInterval(iv);
+    }, 1500);
   } catch (outer) { try { console.warn("[ebs-patch] disabled: " + outer); } catch (e) {} }
 })();
-
 </script>
 
 
-<script type="text/javascript">
-/* everybodysim diagnostics overlay: F8 or ?diag — mirrors the game's own perf logs into the DOM. */
-(function () {
-  "use strict";
-  var perfLines = [];
-  var panel = null, timer = null;
-  function capture(s) {
-    if (/EagPerf|MeshWorker|Integrated server|Autosave|mesh-worker|worker booted|tick avg/.test(s)) {
-      perfLines.push(String(s).slice(0, 500));
-      if (perfLines.length > 60) perfLines.shift();
-      if (panel) render();
-    }
-  }
-  var olog = console.log, owarn = console.warn, oerr = console.error;
-  console.log = function () { try { capture(Array.prototype.join.call(arguments, " ")); } catch (e) {} return olog.apply(console, arguments); };
-  console.warn = function () { try { capture(Array.prototype.join.call(arguments, " ")); } catch (e) {} return owarn.apply(console, arguments); };
-  console.error = function () { try { capture(Array.prototype.join.call(arguments, " ")); } catch (e) {} return oerr.apply(console, arguments); };
-  function stats() {
-    var out = ["viewport: " + window.innerWidth + "x" + window.innerHeight
-      + " | lock: " + (document.pointerLockElement ? (document.pointerLockElement.tagName || "el") : "none")
-      + " | focused: " + document.hasFocus()
-      + " | fullscreen: " + (document.fullscreenElement ? "on" : "off")
-      + " | kb-lock: " + (window.__ebsKbLocked ? "on" : "off")];
-    out.push("== lock trace ==");
-    out = out.concat((window.__ebsLockTrace || []).slice(-8));
-    out.push("== boot tail ==");
-    try { var l = window.__log || []; out = out.concat(l.slice(-14).map(String)); } catch (e) {}
-    out.push("== mesh pool ==");
-    try { out.push(JSON.stringify(window.__meshWorkerPool || null)); } catch (e) { out.push("unserializable"); }
-    out.push("== perf ==");
-    out = out.concat(perfLines.slice(-26));
-    return out.join("\n");
-  }
-  function render() { if (panel) panel.textContent = stats(); }
-  function toggle() {
-    if (panel) { panel.remove(); panel = null; if (timer) clearInterval(timer); return; }
-    panel = document.createElement("pre");
-    panel.id = "ebs-diag";
-    panel.style.cssText = "position:fixed;top:0;left:0;right:0;max-height:45%;overflow:auto;background:rgba(0,0,0,.82);color:#9fe8a0;padding:8px;font:11px/1.35 monospace;z-index:2147483647;white-space:pre-wrap;margin:0;";
-    (document.body || document.documentElement).appendChild(panel);
-    render();
-    timer = setInterval(render, 1000);
-  }
-  window.addEventListener("keydown", function (e) {
-    if (e.code === "F8") { try { e.preventDefault(); } catch (x) {} toggle(); }
-  }, true);
-  /* Hash-driven synthetic click bridge for automated testing: #click=X,Y */
-  function ebsClick(x, y) {
-    try {
-      var el = document.querySelector("canvas") || document.body;
-      var o = { clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y,
-                button: 0, buttons: 1, which: 1, view: window, bubbles: true, cancelable: true };
-      try { el.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true })); } catch (e) {}
-      el.dispatchEvent(new MouseEvent("mousemove", o));
-      try { el.dispatchEvent(new PointerEvent("pointerdown", { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 1 })); } catch (e) {}
-      el.dispatchEvent(new MouseEvent("mousedown", o));
-      setTimeout(function () {
-        try { el.dispatchEvent(new PointerEvent("pointerup", { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 0 })); } catch (e) {}
-        el.dispatchEvent(new MouseEvent("mouseup", { clientX: x, clientY: y, button: 0, buttons: 0, which: 1, view: window, bubbles: true, cancelable: true }));
-        el.dispatchEvent(new MouseEvent("click", { clientX: x, clientY: y, button: 0, view: window, bubbles: true, cancelable: true }));
-      }, 50);
-      return true;
-    } catch (e) { return false; }
-  }
-  window.__ebsClick = ebsClick;
-  function hashClick() {
-    var m = /click=(\d+)[,.](\d+)/.exec(window.location.hash || "");
-    if (m) ebsClick(parseInt(m[1], 10), parseInt(m[2], 10));
-    var r = /relclick=([0-9.]+),([0-9.]+)/.exec(window.location.hash || "");
-    if (r) ebsClick(Math.round(parseFloat(r[1]) * window.innerWidth), Math.round(parseFloat(r[2]) * window.innerHeight));
-    var s = /pts=([0-9.,;]+)/.exec(window.location.hash || "");
-    if (s) {
-      var list = s[1].split(";");
-      list.forEach(function (pair, idx) {
-        var xy = pair.split(",");
-        if (xy.length !== 2) return;
-        setTimeout(function () {
-          ebsClick(Math.round(parseFloat(xy[0]) * window.innerWidth), Math.round(parseFloat(xy[1]) * window.innerHeight));
-        }, idx * 900);
-      });
-    }
-  }
-  window.addEventListener("hashchange", hashClick);
-  setTimeout(hashClick, 500);
-  if (/[?&]diag/.test(window.location.search)) {
-    var boot = setInterval(function () { if (document.body) { toggle(); clearInterval(boot); } }, 250);
-  }
-})();
-</script>
+
 
 <script type="module">
 		(async () => {
